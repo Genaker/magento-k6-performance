@@ -1,55 +1,98 @@
-# Magento 2 K6-performance toolkit
+# Magento 2 K6 performance toolkit
 
-k6 Magento 2 is a modern performance under load-testing tool when more than one user hits your page, built on years of experience in the Magento 2 performance and testing industries. It's built to be powerful, extensible, and full-featured. The key design goal is to provide the best developer experience.
+Load-test a Magento 2 store with realistic traffic, not one URL hammered in a loop. The toolkit is a [k6](https://k6.io) script plus a small, unit-tested library. It sends a weighted mix of pages (home, categories, products, search, CMS, cart, checkout) and decides per request whether it should be a full-page-cache hit or a forced miss. It also replays the extra requests each storefront's browser makes after a page loads. That lets you compare **Luma**, **Hyvä** and headless storefronts such as **Flux** (Next.js) on the same Magento backend, cached and uncached.
 
-![New Project (17)](https://github.com/Genaker/magento-k6-performance/assets/9213670/73f0334f-ea2f-40fe-9ae9-5c3e6bd285cd)
+![Magento 2 K6 performance toolkit](https://github.com/Genaker/magento-k6-performance/assets/9213670/73f0334f-ea2f-40fe-9ae9-5c3e6bd285cd)
+
+## What it does
+
+- **Realistic page mix**: each page has a traffic share and a cache-hit ratio, from a YAML test plan or a CSV ([Test plans](#test-plans-yaml), [Page mix from a CSV](#page-mix-from-a-csv)).
+- **Controlled cache misses**: a planned miss adds a unique `?fpc=` parameter so Varnish / Magento FPC renders the page in PHP. `CACHE_HIT=0` makes the whole run uncached, to measure server capacity ([How cache busting works](#how-cache-busting-works)).
+- **Real cache detection**: every response is checked against `X-Magento-Cache-Debug`, `X-Cache` (Fastly), `CF-Cache-Status` (Cloudflare) or `Age`. You see whether the cache really behaved as planned.
+- **Browser sub-requests per storefront**: AJAX and GraphQL calls a page triggers (for example Flux's search GraphQL) run after the page, in parallel, with their own metrics.
+- **Content checks**: `expect` text per page, so a 200 that is an error page, an empty listing or a maintenance page counts as a failure.
+- **Load shapes**: k6 CLI flags as usual, or `MODE=vus|rps|ramp-rps|iterations` for constant or stepped request rates, with thresholds and `ABORT_ON_FAIL`.
+- **Ready-made plan** for any store with Magento sample data: [`plans/sample-data.yml`](plans/sample-data.yml), 40 pages and 42 search terms for Luma, Hyvä and Flux.
+- **Tested**: 150+ Node unit tests and a k6 smoke test against a local mock Magento, in CI on every push.
+
+## Quick start
+
+Needs [k6](#installation) (or Docker) and Node 20+ for the validator.
+
+```bash
+git clone https://github.com/Genaker/magento-k6-performance.git
+cd magento-k6-performance
+
+# 1. Point the plan at your store, in a file that stays out of git
+mkdir -p plans/local
+cat > plans/local/my-sites.yml <<'YML'
+sites:
+  luma: { base_url: https://www.example.com, platform: luma }
+YML
+
+# 2. Check that every page answers with real content (one request per page, no load)
+npm run validate -- --plan plans/sample-data.yml --sites plans/local/my-sites.yml --site luma
+
+# 3. Run the load test: 20 page views/s for 5 minutes, using the plan's cache-hit ratios
+k6 run magento.js -e PLAN=plans/sample-data.yml -e SITES=plans/local/my-sites.yml -e SITE=luma \
+  -e MODE=rps -e RPS=20 -e DURATION=5m
+```
+
+No sample data on your store? Copy `plans/sample-data.yml` and replace the pages with your own URLs, or use a [CSV](#page-mix-from-a-csv). For one URL only: `k6 run magento.js -e URL=https://www.example.com/`.
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `magento.js` | The k6 script: reads the plan, CSV or URL, sends page views, records metrics |
+| `lib/` | All logic as plain JavaScript (runs in k6 and Node): weighting, cache busting, sub-requests, cache detection, load profiles |
+| `lib/sources/` | One adapter per input format: YAML plan, CSV, single URL |
+| `plans/sample-data.yml` | Ready-made plan for Magento sample data (Luma, Hyvä, Flux) |
+| `plans/local/` | Your private sites files (git-ignored) |
+| `scenarios.csv`, `scenarios/` | Example CSV page mix and search terms |
+| `tools/validate.js` | `npm run validate`: checks a plan against a real store before you load it |
+| `smoke/` | Mock Magento + Varnish and the k6 smoke test |
+| `test/` | Node unit tests (`npm test`) |
 
 ## Installation
 
-```
-# Download ARM binary
-wget https://github.com/grafana/k6/releases/download/v0.50.0/k6-v0.50.0-linux-arm64.tar.gz
+k6 packages for every platform: [k6 installation docs](https://grafana.com/docs/k6/latest/set-up/install-k6/).
 
-# Extract
-tar -xvzf k6-v0.50.0-linux-arm64.tar.gz
-sudo mv k6-v0.50.0-linux-arm64/k6 /usr/local/bin/
-
-# Verify
-k6 version
-```
-
-## Linux
-## Debian/Ubuntu
-```
+### Debian/Ubuntu
+```bash
 sudo gpg -k
 sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
 echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
 sudo apt-get update
 sudo apt-get install k6
 ```
+Or run the same steps with `bash install-ubuntu.sh`. If the key server is blocked by a firewall or proxy, download the binary instead (below).
 
-If you are behind a firewall or proxy
-There have been reports of users being unable to download the key from Ubuntu's key-server using apt-key command due to firewalls or proxies blocking their requests. If you experience this issue, you may try this alternative approach instead:
+### Red Hat / CentOS / Fedora
+```bash
+sudo dnf install https://dl.k6.io/rpm/repo.rpm
+sudo dnf install k6
 ```
-wget -q -O - https://bintray.com/user/downloadSubjectPublicKey?username=bintray | sudo apt-key add -
-```
-or just install script
-```
-bash install-ubuntu.sh
-```
-## Red Hat/CentOS
-```
-wget https://bintray.com/loadimpact/rpm/rpm -O bintray-loadimpact-rpm.repo
-sudo mv bintray-loadimpact-rpm.repo /etc/yum.repos.d/
-sudo yum install k6
-```
-## Mac (brew)
 
-## Brew
-```
+### macOS
+```bash
 brew install k6
 ```
-## Docker (no install)
+
+### Windows
+```powershell
+winget install k6 --source winget
+```
+
+### Binary (any Linux, x86_64 or ARM)
+Download the archive for your CPU from [k6 releases](https://github.com/grafana/k6/releases), then:
+```bash
+tar -xzf k6-v*-linux-*.tar.gz
+sudo mv k6-v*-linux-*/k6 /usr/local/bin/
+k6 version
+```
+
+### Docker (no install)
 Run k6 from Grafana's official image against this folder. `--network host` lets it reach local hosts (e.g. the smoke-test mock):
 ```bash
 docker run --rm -i --network host -u "$(id -u):$(id -g)" -v "$PWD":/work -w /work grafana/k6:2.4.0 \
@@ -196,7 +239,7 @@ What a guest browser requests per page view on Magento sample data (captured in 
 |---|---|---|
 | **Luma** (Magento Commerce) | `GET /banner/ajax/load/` (Magento_Banner dynamic blocks; uncached PHP; answers **400** without `X-Requested-With: XMLHttpRequest`). **Left out of the plan** (commented out in `platforms.luma`, uncomment to include it) | `GET /catalogsearch/searchTermsLog/save/?q=` |
 | **Hyvä** | nothing | nothing |
-| **Flux** (Next.js) | nothing: the page is server-rendered | Search results are **not** in the HTML. The browser fetches them from Magento GraphQL (`GET`): one full `getProductsList`. Deployed Flux sends it **twice** (sorted `position ASC`, then `DESC`); the plan sends it once by default (see below) |
+| **Flux** (Next.js) | nothing: the page is server-rendered | Search results are **not** in the HTML. The browser fetches them from Magento GraphQL (`GET`): one full `getProductsList`. Flux currently sends it **twice** (sorted `position ASC`, then `DESC`); the plan sends it once by default (see below) |
 
 ### Flux search variants
 
@@ -205,7 +248,7 @@ The plan has three Flux platforms. Pick one with `-e SITE=flux -e PLATFORM=<vari
 | `PLATFORM` | GraphQL calls per search page | Measured on an idle server ("jacket") |
 |---|---|---|
 | `flux` (default) | 1 × full `getProductsList` (DESC, the one the grid shows): Flux with the duplicate-search bug fixed | ~2.4–4 s, ~427 KB |
-| `flux.asis` | 2 × full `getProductsList` (sort ASC, then DESC): reproduces the deployed duplicate | 2 × ~2.4–4 s, ~427 KB each |
+| `flux.asis` | 2 × full `getProductsList` (sort ASC, then DESC): reproduces the current duplicate | 2 × ~2.4–4 s, ~427 KB each |
 | `flux.min` | 1 × minimal query: name, URL, price, one image, total count | ~0.6 s, ~4.6 KB |
 
 The default `flux` does **not** reproduce the duplicate call, so it compares fairly with Luma and Hyvä, which search once. To measure what the bug costs today, run the same load with `-e PLATFORM=flux.asis` and compare.
@@ -221,6 +264,19 @@ Notes for reading results:
 - On Flux, category, product and CMS pages carry their data in the server-rendered HTML, so k6 loads the backend the same way a browser does. Search is the exception, which is why the plan adds the GraphQL calls. Without them, Flux search would look much cheaper than it is.
 - The double Flux search request comes from Flux's `SearchProductsProvider`. Its fetch effect runs with the default sort, then the "new search term" effect switches to the search sort and triggers a second fetch. The first result is thrown away. Fixing it in Flux halves search GraphQL load. The default `flux` platform already assumes that fix; `flux.asis` keeps the duplicate.
 - `cache_hit` on Flux: Flux pages come back with `Cache-Control: private, no-store` and no full-page cache in front, so Next.js renders every page request anyway and `?fpc=` changes nothing for pages. It only busts the GraphQL search calls (Varnish keys on the full URL). Flux sends no cache-debug header either, so `cache_actual_hit` stays at 0 there. Compare Flux by response times, not by the hit-ratio metrics.
+
+## Comparing storefronts: a step-by-step method
+
+To compare storefronts fairly, run the same plan, rate and duration against each one, on the same Magento backend. Watch the servers while k6 runs: k6 shows what visitors get, the servers show what it costs.
+
+1. **Validate** each site: `npm run validate -- --plan ... --site <site>`. Fix every `FAIL` first. A page that returns an error or an empty listing is cheap and makes a storefront look faster than it is.
+2. **Cached run** (the plan's `cache_hit` ratios, close to real traffic), e.g. `-e MODE=rps -e RPS=36 -e DURATION=20m`. Compare `ttfb`, `page_view_time` p95 and `errors`.
+3. **Uncached capacity run** with `-e CACHE_HIT=0`: every page view renders in PHP. Start with a stepped ramp (`MODE=ramp-rps`, see [CPU / capacity test](#5b-cpu--capacity-test-uncached-stepped)) to find where errors or p95 climb, then hold a fixed rate below and above that point.
+4. **Record server CPU per minute** on every tier: Magento web nodes, Varnish, the database, and for headless storefronts the frontend (Node.js) servers too. Divide CPU by page views per second to get the cost of one page view per tier. Then size servers with headroom: `CPUs = page views/s × CPU per page view/s ÷ 0.65`.
+
+**Headless storefronts have their own cache.** A Next.js storefront such as Flux caches page shells and Magento data inside the Node.js server, so `?fpc=` alone does not make its pages uncached. To measure the real Magento cost of a miss, the storefront must skip that cache for planned misses. With Next.js Draft Mode enabled for the test, pass its cookie with `-e BUST_COOKIE=__prerender_bypass=<id>`: it is sent only with planned misses, so cache hits stay anonymous. Turning off the storefront's data cache in Draft Mode may need a change in the storefront itself.
+
+**Same network path for everyone.** Run k6 from one machine for all storefronts and note what sits in front of each site (CDN, load balancer). A CDN that resets connections or rate-limits the load generator shows up as k6 errors that have nothing to do with the storefront.
 
 # Page mix from a CSV
 
@@ -477,7 +533,7 @@ npm test            # = node --test test/*.test.js  (Node >= 20, no npm install 
 | `test/pageview.test.js` | page + sub-request URLs, `{placeholders}`, busting a miss end to end, fail-fast validation |
 | `test/platform.test.js` | sub-request profiles: `"*"` + per type, headers, validation |
 | `test/template.test.js` | placeholders, browser-style term encoding (`yoga+mat`), terms files |
-| `test/config.test.js` | PLAN/CSV/URL modes, lowercase env names, validation of `N`, `SLEEP`, `FPC`, `BUST_KEY`, `PLATFORM` |
+| `test/config.test.js` | PLAN/CSV/URL modes, lowercase env names, validation of `N`, `SLEEP`, `FPC`, `BUST_KEY`, `PLATFORM`, `TIMEOUT`, `BUST_COOKIE` |
 | `test/csv.test.js` | CSV parser (`lib/sources/csv.js`): quoting, CRLF/BOM, comments, real line numbers in errors |
 | `test/scenarios.test.js` | traffic weights, `type`, per-platform overrides, `-` rows, traffic and hit-ratio distribution (seeded RNG, 200k draws) |
 | `test/url.test.js` | `?`/`&`/`#fragment` handling, unique tokens |
