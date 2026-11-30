@@ -125,3 +125,10 @@ test('TIMEOUT defaults to k6\'s 60s, accepts ms/s/m, rejects junk', () => {
   assert.equal(parseConfig({ URL, TIMEOUT: '90000ms' }).timeout, '90000ms');
   assert.throws(() => parseConfig({ URL, TIMEOUT: '2 minutes' }), /TIMEOUT must look like/);
 });
+
+test('BUST_COOKIE is parsed as name=value and rejects junk', () => {
+  assert.equal(parseConfig({ URL }).bustCookie, null);
+  assert.deepEqual(parseConfig({ URL, BUST_COOKIE: '__prerender_bypass=abc123' }).bustCookie, { name: '__prerender_bypass', value: 'abc123' });
+  assert.throws(() => parseConfig({ URL, BUST_COOKIE: 'novalue' }), /BUST_COOKIE must look like/);
+  assert.throws(() => parseConfig({ URL, BUST_COOKIE: 'a=b; c=d' }), /BUST_COOKIE must look like/);
+});

@@ -151,12 +151,18 @@ export default function () {
     const tags = { page: s.name, type: s.type, cache: cache, name: s.url };
 
     // ---- the page ----
-    const res = http.request(CONFIG.method, view.url, null, {
+    const pageParams = {
       headers: headers,
       tags: tags,
       timeout: CONFIG.timeout,
       responseType: view.expect ? 'text' : 'none',
-    });
+    };
+    // A planned miss also sends BUST_COOKIE (e.g. the Next.js Draft Mode cookie,
+    // which makes Flux skip its own page/data cache). Not stored in the jar.
+    if (!wantHit && CONFIG.bustCookie) {
+      pageParams.cookies = { [CONFIG.bustCookie.name]: { value: CONFIG.bustCookie.value, replace: true } };
+    }
+    const res = http.request(CONFIG.method, view.url, null, pageParams);
     const httpFailed = isErrorStatus(res.status);
     const missing = !httpFailed && view.expect !== '' && !bodyHas(res, view.expect);
     const failed = httpFailed || missing;

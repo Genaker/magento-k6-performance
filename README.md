@@ -332,6 +332,7 @@ All are `-e NAME=value`; names are case-insensitive (`-e url=` = `-e URL=`). In 
 | `PROFILE` | CSV mode: JSON with per-platform sub-requests (`{"platforms": {...}}`) | – |
 | `TERMS` | Search-terms file for `{term}` (one per line); overrides the plan's terms | – |
 | `METHOD` | HTTP method | `GET` |
+| `BUST_COOKIE` | `name=value` cookie sent only with planned cache misses (with the bust parameter), e.g. Next.js Draft Mode `__prerender_bypass=<previewModeId>` so Flux skips its own page/data cache. Not stored in the cookie jar | off |
 | `TIMEOUT` | Per-request timeout for pages and sub-requests (`60s`, `2m`, `90000ms`). A request still running after this counts as an error with status 0 | `60s` (k6 default) |
 | `N` | Requests per VU iteration | `1` |
 | `SLEEP` | Pause after each request (s) | `0` |
